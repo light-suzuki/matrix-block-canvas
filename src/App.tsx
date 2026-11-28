@@ -29,6 +29,7 @@ import {
   resolveRegionByIndex,
   sliceMatrix,
   sortRowsByRegionFraction,
+  rankRowsBySimilarity,
   sortRowsBySampleId,
   uniqueChromosomes,
   type Region,
@@ -104,7 +105,7 @@ type MatrixData = {
   rowMeta?: Record<string, MatrixRowMeta>;
   render: MatrixRenderOpts;
 };
-type OpsRowSortMode = "input" | "id" | "region";
+type OpsRowSortMode = "input" | "id" | "region" | "similarity";
 
 const MAX_BUILDER_ROWS = 1000;
 
@@ -273,7 +274,7 @@ export const App: React.FC = () => {
   const [opsImputeH, setOpsImputeH] = useState<boolean>(() => readLocal("ggt_viewer_ops_impute_h") === "1");
   const [opsRowSort, setOpsRowSort] = useState<OpsRowSortMode>(() => {
     const v = (readLocal("ggt_viewer_ops_row_sort") || "").trim();
-    if (v === "id" || v === "region") return v as OpsRowSortMode;
+    if (v === "id" || v === "region" || v === "similarity") return v;
     return "input";
   });
   const [opsTargetCode, setOpsTargetCode] = useState<"A" | "B">(() => (readLocal("ggt_viewer_ops_target") === "B" ? "B" : "A"));
@@ -5572,7 +5573,15 @@ export const App: React.FC = () => {
       rows = sortRowsByRegionFraction(rows, r, opsTargetCode);
     }
 
-    return { markers, rows, hasChr, hasPos, chrs, region, doCrop, regionError };
+    const unscored: string[] = [];
+    if (opsRowSort === "similarity" && rows.length) {
+      const ranked = rankRowsBySimilarity(rows, rows[0].sample);
+      rows = ranked.map(({ row, distance }, index) => {
+        if (index > 0 && distance === null) unscored.push(row.sample);
+        return row;
+      });
+    }
+    return { markers, rows, hasChr, hasPos, chrs, region, doCrop, regionError, unscored };
   }, [
     matrixData,
     opsRegionEnabled,
@@ -8610,6 +8619,7 @@ export const App: React.FC = () => {
                             <select className="ggt-select" value={opsRowSort} onChange={(e) => setOpsRowSort(e.target.value as OpsRowSortMode)}>
                               <option value="input">入力順</option>
                               <option value="id">ID 昇順</option>
+                              <option value="similarity">先頭個体との類似度順</option>
                               <option value="region">領域で並べ替え（多い順）</option>
                             </select>
                           </label>
@@ -8623,6 +8633,16 @@ export const App: React.FC = () => {
                             </label>
                           ) : null}
                         </div>
+                        {opsRowSort === "similarity" && opsDerived?.rows.length ? (
+                          <div className="ggt-help">
+                            基準個体：{opsDerived.rows[0].sample}。双方に値があるマーカーで比較します。
+                            {opsDerived.unscored.length > 0 && (
+                              <details><summary>比較不能（末尾の{opsDerived.unscored.length}個体）</summary>
+                                {opsDerived.unscored.join("、")}
+                              </details>
+                            )}
+                          </div>
+                        ) : null}
 
                         <div className="ggt-row ggt-row-1">
                           <label className="ggt-muted">

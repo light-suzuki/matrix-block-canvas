@@ -23,6 +23,8 @@ jobs:
         run: npm audit --audit-level=high
       - name: Validate application and portable build
         run: npm run check
+      - name: Check genotype similarity decisions
+        run: node --experimental-strip-types --test tests/similarity.test.mjs
       - name: Verify portable artifact exists
         shell: pwsh
         run: |

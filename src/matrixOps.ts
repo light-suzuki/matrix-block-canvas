@@ -215,39 +215,40 @@ export const matrixToTsv = (markers: MarkerInfo[], rows: MatrixRow[], opts?: { i
 // ============ NEW LOGIC FUNCTIONS ============
 
 /** Calculate Hamming distance between two code arrays (ignoring missing data) */
-export const hammingDistance = (a: string[], b: string[]): number => {
-  if (a.length !== b.length) return Infinity;
+export const hammingDistance = (a: string[], b: string[]): number | null => {
+  if (a.length !== b.length) return null;
   let diff = 0;
   let compared = 0;
   for (let i = 0; i < a.length; i++) {
     const ca = a[i] || "-";
     const cb = b[i] || "-";
-    if (ca === "-" || cb === "-") continue;
+    if (isMissing(ca) || isMissing(cb)) continue;
     compared++;
     if (ca !== cb) diff++;
   }
-  return compared > 0 ? diff / compared : 1;
+  return compared > 0 ? diff / compared : null;
 };
 
 /** Sort rows by genetic similarity to a reference row */
-export const sortRowsBySimilarity = (
+export const rankRowsBySimilarity = (
   rows: MatrixRow[],
   refSampleId: string,
-): MatrixRow[] => {
+) => {
   const refRow = rows.find((r) => r.sample === refSampleId);
-  if (!refRow) return rows.map((r) => ({ ...r, codes: r.codes.slice() }));
-
-  const scored = rows.map((r, idx) => ({
-    r,
-    idx,
-    dist: r.sample === refSampleId ? -1 : hammingDistance(refRow.codes, r.codes),
+  const scored = rows.map(row => ({
+    row,
+    distance: refRow ? hammingDistance(refRow.codes, row.codes) : null,
   }));
   scored.sort((a, b) => {
-    if (a.dist !== b.dist) return a.dist - b.dist;
-    return a.r.sample.localeCompare(b.r.sample, "en");
+    if (a.row === refRow || b.row === refRow) return Number(b.row === refRow) - Number(a.row === refRow);
+    if (a.distance === null || b.distance === null) return Number(a.distance === null) - Number(b.distance === null);
+    return a.distance - b.distance || a.row.sample.localeCompare(b.row.sample, "en");
   });
-  return scored.map((v) => ({ ...v.r, codes: v.r.codes.slice() }));
+  return scored;
 };
+
+export const sortRowsBySimilarity = (rows: MatrixRow[], refSampleId: string): MatrixRow[] =>
+  rankRowsBySimilarity(rows, refSampleId).map(({ row }) => ({ ...row, codes: row.codes.slice() }));
 
 /** Detect double crossovers (singletons) that may indicate genotyping errors */
 export type SingletonInfo = { rIdx: number; cIdx: number; code: string };

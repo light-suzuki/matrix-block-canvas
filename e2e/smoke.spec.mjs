@@ -42,6 +42,25 @@ const readDownload = async (download) => {
   return fs.readFileSync(downloadPath);
 };
 
+test('similarity sorting labels unscored rows and exports them after complete mismatches', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'TSV', exact: true }).click();
+  await page.locator('textarea.seq-textarea').fill([
+    'sample\tm1\tm2', 'ref\tA\tB', 'missing\t-\t-', 'different\tB\tA', 'same\tA\t-',
+  ].join('\n'));
+  await page.getByRole('button', { name: 'TSV から生成', exact: true }).click();
+  await page.getByRole('button', { name: '操作', exact: true }).click();
+  await page.getByLabel('行の並び').selectOption('similarity');
+  await page.getByText('比較不能（末尾の1個体）', { exact: true }).click();
+  await expect(page.locator('details[open]').filter({ hasText: '比較不能' })).toContainText('missing');
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'TSV（処理済）保存' }).click();
+  const tsv = (await readDownload(await downloading)).toString('utf8');
+  expect(tsv.trimEnd().split(/\r?\n/).slice(-4)).toEqual([
+    'ref\tA\tB', 'same\tA\t-', 'different\tB\tA', 'missing\t-\t-',
+  ]);
+});
+
 test('production web app: TSV generation, exports, and Flapjack path work', async ({ page }) => {
   const runtimeErrors = collectRuntimeErrors(page);
   await page.goto('http://127.0.0.1:4173/', { waitUntil: 'networkidle' });
