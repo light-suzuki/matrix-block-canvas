@@ -4,11 +4,9 @@ type FlapjackGenotype = { markerNames: string[]; rows: { sample: string; alleles
 
 const isCommentLine = (line: string): boolean => /^\s*#/.test(line);
 
-const splitCols = (line: string): string[] => {
-  const tab = line.split(/\t+/).map((v) => v.trim());
-  if (tab.length >= 3) return tab.filter((v) => v.length > 0 || tab.length > 1);
-  return line.trim().split(/\s+/g);
-};
+// 連続するタブは空欄を表す。まとめて区切りとみなすと、空欄の後ろの列が左へずれる。
+const splitCols = (line: string, tabbed = line.includes("\t")): string[] =>
+  tabbed ? line.split("\t").map((v) => v.trim()) : line.trim().split(/\s+/g);
 
 export const parseFlapjackMap = (text: string): MarkerInfo[] => {
   const lines = text.split(/\r?\n/g).map((v) => v.trim()).filter(Boolean);
@@ -19,7 +17,8 @@ export const parseFlapjackMap = (text: string): MarkerInfo[] => {
     if (cols.length < 3) continue;
     const name = cols[0];
     const chr = cols[1];
-    const pos = Number(cols[2]);
+    if (!name || !chr) continue;
+    const pos = cols[2] ? Number(cols[2]) : Number.NaN;
     markers.push({ name, chr, pos: Number.isFinite(pos) ? pos : undefined });
   }
   if (!markers.length) throw new Error("Flapjack MAP が空/不正です（marker chr pos のTSVを貼ってください）。");
@@ -31,17 +30,24 @@ export const parseFlapjackGenotype = (text: string): FlapjackGenotype => {
   const data = lines.filter((l) => !isCommentLine(l));
   if (data.length < 2) throw new Error("Flapjack GENOTYPE はヘッダ+1行以上が必要です。");
 
-  const header = splitCols(data[0]);
+  const tabbed = data[0].includes("\t");
+  const header = splitCols(data[0], tabbed);
+  while (header.length > 1 && !header[header.length - 1]) header.pop();
   if (header.length < 2) throw new Error("Flapjack GENOTYPE ヘッダが不正です（1列目=サンプル名、以降=marker）。");
   const markerNames = header.slice(1).map((v, i) => v || `m${i + 1}`);
 
   const rows = data.slice(1).map((line) => {
-    const cols = splitCols(line);
+    const cols = splitCols(line, tabbed);
     const sample = (cols[0] || "").trim();
     if (!sample) throw new Error(`Flapjack GENOTYPE の行にサンプル名がありません: ${line.slice(0, 60)}`);
     const alleles = cols.slice(1);
-    while (alleles.length < markerNames.length) alleles.push("-");
-    return { sample, alleles: alleles.slice(0, markerNames.length) };
+    while (alleles.length > markerNames.length && !alleles[alleles.length - 1]) alleles.pop();
+    if (alleles.length !== markerNames.length) {
+      throw new Error(
+        `Flapjack GENOTYPE の列数が合いません: ${sample} の遺伝子型は ${alleles.length} 列、ヘッダのマーカーは ${markerNames.length} 個です。欠測は空欄のままタブを残すか「-」を入れてください。`,
+      );
+    }
+    return { sample, alleles: alleles.map((v) => v || "-") };
   });
   return { markerNames, rows };
 };
