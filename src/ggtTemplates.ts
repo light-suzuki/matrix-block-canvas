@@ -706,6 +706,7 @@ const parseWideTsv = (text: string): ParsedWideTsv => {
     const tag = cells[0] || "";
     if (isMetaRow(tag, ["pos", "position", "cm", "bp"])) {
       for (let i = 0; i < markers.length; i += 1) {
+        if (!cells[i + 1]) continue;
         const v = Number(cells[i + 1]);
         if (Number.isFinite(v)) markers[i].pos = v;
       }
@@ -777,6 +778,7 @@ const sortMarkersAndRows = (
       if (ka.kind !== kb.kind) return ka.kind === "num" ? -1 : 1;
       if (ka.kind === "num" && ka.n !== kb.n) return ka.n - kb.n;
       if (ka.kind === "str" && ka.s !== kb.s) return ka.s.localeCompare(kb.s);
+      if (ca !== cb) return ca.localeCompare(cb);
       const pa = Number.isFinite(a.m.pos ?? Number.NaN) ? (a.m.pos as number) : Number.POSITIVE_INFINITY;
       const pb = Number.isFinite(b.m.pos ?? Number.NaN) ? (b.m.pos as number) : Number.POSITIVE_INFINITY;
       if (pa !== pb) return pa - pb;

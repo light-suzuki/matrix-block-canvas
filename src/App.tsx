@@ -5347,9 +5347,8 @@ export const App: React.FC = () => {
         parentB: args?.parentB ?? (fjParentB || undefined),
       });
       setFjSampleNames(parsed.sampleNames);
-      const { a, b } = guessParents(parsed.sampleNames);
-      if (!fjParentA && a) setFjParentA(a);
-      if (!fjParentB && b) setFjParentB(b);
+      setFjParentA(parsed.parentA);
+      setFjParentB(parsed.parentB);
 
       const next = makeConfigFromMatrix(parsed.markers, parsed.rows, {
         baseName: args?.nameHint || baseName,
@@ -5536,6 +5535,7 @@ export const App: React.FC = () => {
     const hasChr = markers.some((m) => Boolean((m.chr || "").trim()));
     const hasPos = markers.some((m) => Number.isFinite(m.pos ?? Number.NaN));
     const chrs = uniqueChromosomes(markers);
+    const selectedChrHasPos = markers.some((m) => m.chr?.trim() === opsRegionChr && Number.isFinite(m.pos));
 
     const allRegion: Region = { start: 0, end: markers.length };
     let region: Region = allRegion;
@@ -5545,11 +5545,11 @@ export const App: React.FC = () => {
       if (hasChr && opsRegionChr !== "All") {
         const r = resolveRegionByChrPos(markers, { chr: opsRegionChr, startPos: opsRegionStartPos, endPos: opsRegionEndPos });
         if (r) region = r;
-        else regionError = "指定領域が空です。";
+        else regionError = "指定領域が空か、列が連続していません。範囲と chr/pos の並べ替えを確認してください。図は更新されていません。";
       } else {
         const r = resolveRegionByIndex({ total: markers.length, start1: opsRegionStartIdx1, end1: opsRegionEndIdx1 });
         if (r) region = r;
-        else regionError = "指定領域が空です。";
+        else regionError = "列番号の範囲が不正です。図は更新されていません。";
       }
     }
 
@@ -5581,7 +5581,7 @@ export const App: React.FC = () => {
         return row;
       });
     }
-    return { markers, rows, hasChr, hasPos, chrs, region, doCrop, regionError, unscored };
+    return { markers, rows, hasChr, hasPos, selectedChrHasPos, chrs, region, doCrop, regionError, unscored };
   }, [
     matrixData,
     opsRegionEnabled,
@@ -5600,7 +5600,7 @@ export const App: React.FC = () => {
   ]);
 
   const opsConfig = useMemo(() => {
-    if (!matrixData || !opsDerived) return null;
+    if (!matrixData || !opsDerived || opsDerived.regionError) return null;
     const next = makeConfigFromMatrix(opsDerived.markers, opsDerived.rows, {
       baseName: matrixData.baseName,
       paletteId: matrixData.render.paletteId,
@@ -5683,7 +5683,7 @@ export const App: React.FC = () => {
   };
 
   const downloadOpsTsv = (): void => {
-    if (!matrixData || !opsDerived) return;
+    if (!matrixData || !opsDerived || opsDerived.regionError) return;
     const tsv = matrixToTsv(opsDerived.markers, opsDerived.rows, { includeMeta: true });
     const name = safeFileBase(matrixData.baseName);
     downloadTextFile(tsv, `${name}_ops_${timestampForFile()}.tsv`, "text/tab-separated-values;charset=utf-8");
@@ -8389,6 +8389,10 @@ export const App: React.FC = () => {
                       </div>
                     ) : null}
                     {fjError ? <div className="ggt-error">Flapjack error: {fjError}</div> : null}
+                    <div className="ggt-help">
+                      自動指定の親A・親Bは先頭・2行目です。両親が異なる単一アレルを持つマーカーのみ判定し、
+                      欠測・親にないアレル・判定不能な組み合わせは「-」で示します。
+                    </div>
                   </div>
 
                   <div className="ggt-row">
@@ -8563,10 +8567,10 @@ export const App: React.FC = () => {
                           </label>
                         </div>
                         <div className="ggt-actions">
-                          <button type="button" className="seq-button secondary" onClick={() => setTab("export")}>
+                          <button type="button" className="seq-button secondary" disabled={!opsConfig} onClick={() => setTab("export")}>
                             Export へ
                           </button>
-                          <button type="button" className="seq-button secondary" onClick={downloadOpsTsv}>
+                          <button type="button" className="seq-button secondary" disabled={!opsConfig} onClick={downloadOpsTsv}>
                             TSV（処理済）保存
                           </button>
                         </div>
@@ -8679,7 +8683,7 @@ export const App: React.FC = () => {
                               <div className="ggt-help">chr 情報が無いので、インデックス範囲で指定します。</div>
                             )}
 
-                            {opsDerived?.hasChr && opsRegionChr !== "All" && opsDerived?.hasPos ? (
+                            {opsDerived?.hasChr && opsRegionChr !== "All" && opsDerived?.selectedChrHasPos ? (
                               <>
                                 <div className="ggt-row">
                                   <label className="seq-label">

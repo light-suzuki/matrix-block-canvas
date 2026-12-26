@@ -43,3 +43,33 @@ test("blank map cells do not shift the chromosome or position", () => {
   assert.deepEqual(parseFlapjackMap("M1\t1\t5\nM2\t\t7\textra\nM3\t2\t\textra\n"),
     [{ name: "M1", chr: "1", pos: 5 }, { name: "M3", chr: "2", pos: undefined }]);
 });
+
+test("a blank trailing position is not lost and a blank leading name cannot shift MAP fields", () => {
+  assert.deepEqual(parseFlapjackMap("M1\t1\t\n\tM2\t2\t12\n"), [{ name: "M1", chr: "1", pos: undefined }]);
+});
+
+test("ambiguous keys cannot silently select an unrelated column or sample", () => {
+  assert.throws(() => parseFlapjackMap(MAP + "M1\t2\t2"), /重複.*M1/);
+  assert.throws(() => parseFlapjackGenotype(genotype().replace("M2", "M1")), /重複.*M1/);
+  assert.throws(() => parseFlapjackGenotype(genotype().replace("M2", "")), /空欄/);
+  assert.throws(() => parseFlapjackGenotype(genotype("PA\tT\tT\tT\tT")), /重複.*PA/);
+  const args = { mapText: MAP, genotypeText: genotype() };
+  assert.throws(() => makeAbhMatrixFromFlapjack({ ...args, parentA: "missing" }), /見つかりません/);
+  assert.throws(() => makeAbhMatrixFromFlapjack({ ...args, parentA: "PB", parentB: "PB" }), /異なる/);
+  const { parentA, parentB } = makeAbhMatrixFromFlapjack(args);
+  assert.deepEqual([parentA, parentB], ["PA", "PB"]);
+});
+
+test("ABH requires distinct single-allele parents and fully supported calls", () => {
+  assert.deepEqual(codes(genotype("S\tA/A\tT|T\tA|T\tT/A"), "S"), ["A", "B", "H", "H"]);
+  assert.deepEqual(codes(genotype("S\tA/G\tN/T\tA/\tA/T/C"), "S"), ["-", "-", "-", "-"]);
+  const shared = genotype("S\tA\tA/T\tA\tT").replace("PB\tT\tT\tT\tT", "PB\tA\tA/T\t-\tT");
+  assert.deepEqual(codes(shared, "S"), ["-", "-", "-", "B"]);
+});
+
+test("chromosomes with a shared numeric prefix stay in separate blocks", () => {
+  const mapText = "M1\t1A\t1\nM2\t1B\t2\nM3\t1A\t3\n";
+  const { markers, rows } = makeAbhMatrixFromFlapjack({ mapText, genotypeText: genotype("S\tA\tT\tA/T\t-") });
+  assert.deepEqual(markers.map(m => m.name), ["M1", "M3", "M2"]);
+  assert.deepEqual(rows[2].codes, ["A", "H", "B"]);
+});
