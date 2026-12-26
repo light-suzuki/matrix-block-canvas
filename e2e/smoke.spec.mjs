@@ -61,6 +61,29 @@ test('similarity sorting labels unscored rows and exports them after complete mi
   ]);
 });
 
+test('a chromosome crop preserves positions and never exports an empty range as all markers', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'TSV', exact: true }).click();
+  await page.locator('textarea.seq-textarea').fill([
+    'sample\tm1\tm2\tm3\tm4', 'chr\t1A\t1B\t1A\t1A', 'pos\t1\t2\t3\t', 'S\tA\tB\tH\tB',
+  ].join('\n'));
+  await page.getByRole('button', { name: 'TSV から生成', exact: true }).click();
+  await page.getByRole('button', { name: '操作', exact: true }).click();
+  await page.getByLabel('chr/pos で並べ替え').check();
+  await page.getByLabel('領域指定を使う').check();
+  await page.getByLabel('指定領域だけ表示').check();
+  await page.getByRole('combobox', { name: 'chr', exact: true }).selectOption('1A');
+  await page.getByLabel('start pos').fill('0');
+  await page.getByLabel('end pos').fill('0');
+  const save = page.getByRole('button', { name: 'TSV（処理済）保存' });
+  await expect(save).toBeDisabled();
+  await page.getByRole('button', { name: 'chr 全域にする' }).click();
+  const downloading = page.waitForEvent('download');
+  await save.click();
+  const tsv = (await readDownload(await downloading)).toString('utf8');
+  expect(tsv.trim().split(/\r?\n/)).toEqual(['sample\tm1\tm3', 'chr\t1A\t1A', 'pos\t1\t3', 'S\tA\tH']);
+});
+
 test('production web app: TSV generation, exports, and Flapjack path work', async ({ page }) => {
   const runtimeErrors = collectRuntimeErrors(page);
   await page.goto('http://127.0.0.1:4173/', { waitUntil: 'networkidle' });

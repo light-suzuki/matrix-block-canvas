@@ -29,9 +29,9 @@ const clampInt = (n: number, min: number, max: number): number => Math.max(min, 
 export const resolveRegionByIndex = (args: { total: number; start1: number; end1: number }): Region | null => {
   const { total } = args;
   if (!Number.isFinite(total) || total <= 0) return null;
-  const start = clampInt(args.start1 - 1, 0, total - 1);
-  const end = clampInt(args.end1, start + 1, total);
-  return { start, end };
+  const { start1, end1 } = args;
+  if (!Number.isInteger(start1) || !Number.isInteger(end1) || start1 < 1 || start1 > end1 || end1 > total) return null;
+  return { start: start1 - 1, end: end1 };
 };
 
 export const uniqueChromosomes = (markers: MarkerInfo[]): string[] => {
@@ -65,21 +65,14 @@ export const resolveRegionByChrPos = (
   const lo = Math.min(startPos, endPos);
   const hi = Math.max(startPos, endPos);
 
-  let startIdx: number | null = null;
-  let endIdx: number | null = null;
-
-  for (const i of indices) {
-    const pos = markers[i]?.pos;
-    if (!Number.isFinite(pos ?? Number.NaN)) continue;
-    const p = pos as number;
-    if (p < lo || p > hi) continue;
-    if (startIdx === null || i < startIdx) startIdx = i;
-    if (endIdx === null || i > endIdx) endIdx = i;
-  }
-
-  // pos が無い場合は chr 全体を選ぶ
-  if (startIdx === null || endIdx === null) return { start: indices[0], end: indices[indices.length - 1] + 1 };
-  return { start: startIdx, end: endIdx + 1 };
+  // pos のある染色体で指定範囲が空の場合は、全域に広げない。
+  const positioned = indices.filter((i) => Number.isFinite(markers[i].pos));
+  const selected = positioned.length
+    ? positioned.filter((i) => markers[i].pos! >= lo && markers[i].pos! <= hi)
+    : indices;
+  // 連続する一つの領域として扱えない場合、間に別の染色体などを含めない。
+  if (!selected.length || selected[selected.length - 1] - selected[0] + 1 !== selected.length) return null;
+  return { start: selected[0], end: selected[0] + selected.length };
 };
 
 export const sliceMatrix = (markers: MarkerInfo[], rows: MatrixRow[], region: Region): { markers: MarkerInfo[]; rows: MatrixRow[] } => {

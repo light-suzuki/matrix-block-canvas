@@ -8,8 +8,16 @@ const isCommentLine = (line: string): boolean => /^\s*#/.test(line);
 const splitCols = (line: string, tabbed = line.includes("\t")): string[] =>
   tabbed ? line.split("\t").map((v) => v.trim()) : line.trim().split(/\s+/g);
 
+const assertUnique = (names: string[], label: string): void => {
+  const seen = new Set<string>();
+  for (const name of names) {
+    if (seen.has(name)) throw new Error(`${label} が重複しています: ${name}`);
+    seen.add(name);
+  }
+};
+
 export const parseFlapjackMap = (text: string): MarkerInfo[] => {
-  const lines = text.split(/\r?\n/g).map((v) => v.trim()).filter(Boolean);
+  const lines = text.split(/\r?\n/g);
   const markers: MarkerInfo[] = [];
   for (const line of lines) {
     if (isCommentLine(line)) continue;
@@ -22,6 +30,7 @@ export const parseFlapjackMap = (text: string): MarkerInfo[] => {
     markers.push({ name, chr, pos: Number.isFinite(pos) ? pos : undefined });
   }
   if (!markers.length) throw new Error("Flapjack MAP が空/不正です（marker chr pos のTSVを貼ってください）。");
+  assertUnique(markers.map((m) => m.name), "MAP のマーカー名");
   return markers;
 };
 
@@ -34,7 +43,9 @@ export const parseFlapjackGenotype = (text: string): FlapjackGenotype => {
   const header = splitCols(data[0], tabbed);
   while (header.length > 1 && !header[header.length - 1]) header.pop();
   if (header.length < 2) throw new Error("Flapjack GENOTYPE ヘッダが不正です（1列目=サンプル名、以降=marker）。");
-  const markerNames = header.slice(1).map((v, i) => v || `m${i + 1}`);
+  const markerNames = header.slice(1);
+  if (markerNames.some((v) => !v)) throw new Error("GENOTYPE のマーカー名が空欄です。");
+  assertUnique(markerNames, "GENOTYPE のマーカー名");
 
   const rows = data.slice(1).map((line) => {
     const cols = splitCols(line, tabbed);
@@ -49,6 +60,7 @@ export const parseFlapjackGenotype = (text: string): FlapjackGenotype => {
     }
     return { sample, alleles: alleles.map((v) => v || "-") };
   });
+  assertUnique(rows.map((r) => r.sample), "GENOTYPE のサンプル名");
   return { markerNames, rows };
 };
 
@@ -61,18 +73,22 @@ const chrSortKey = (chr: string): { kind: "num" | "str"; n: number; s: string } 
 
 const parseAlleleSet = (raw: string): Set<string> => {
   const s = raw.trim().toUpperCase();
-  if (!s) return new Set();
-  if (s === "-" || s === "NA" || s === "N" || s === "NN" || s === "." || s === "0") return new Set();
-  const compact = s.replace(/\s+/g, "");
-  const parts = compact.split(/[\/|]/g).map((v) => v.trim()).filter(Boolean);
+  const parts = s.replace(/\s+/g, "").split(/[\/|]/g);
+  if (parts.some((v) => ["", "-", "NA", "N", "NN", ".", "0"].includes(v))) return new Set();
   return new Set(parts);
 };
 
 const classifyAbh = (alleles: Set<string>, parentA: Set<string>, parentB: Set<string>): string => {
   if (!alleles.size) return "-";
-  if (!parentA.size || !parentB.size) return "-";
-  const hasA = [...alleles].some((v) => parentA.has(v));
-  const hasB = [...alleles].some((v) => parentB.has(v));
+  // 同じアレルを両親に数えたり、未知のアレルを無視して片親型にしない。
+  if (parentA.size !== 1 || parentB.size !== 1) return "-";
+  let hasA = false;
+  let hasB = false;
+  for (const allele of alleles) {
+    if (parentA.has(allele) === parentB.has(allele)) return "-";
+    if (parentA.has(allele)) hasA = true;
+    else hasB = true;
+  }
   if (hasA && hasB) return "H";
   if (hasA) return "A";
   if (hasB) return "B";
@@ -84,7 +100,7 @@ export const makeAbhMatrixFromFlapjack = (args: {
   genotypeText: string;
   parentA?: string;
   parentB?: string;
-}): { markers: MarkerInfo[]; rows: MatrixRow[]; sampleNames: string[] } => {
+}): { markers: MarkerInfo[]; rows: MatrixRow[]; sampleNames: string[]; parentA: string; parentB: string } => {
   const mapMarkers = parseFlapjackMap(args.mapText);
   const geno = parseFlapjackGenotype(args.genotypeText);
 
@@ -104,6 +120,7 @@ export const makeAbhMatrixFromFlapjack = (args: {
       if (ka.kind !== kb.kind) return ka.kind === "num" ? -1 : 1;
       if (ka.kind === "num" && ka.n !== kb.n) return ka.n - kb.n;
       if (ka.kind === "str" && ka.s !== kb.s) return ka.s.localeCompare(kb.s);
+      if (ca !== cb) return ca.localeCompare(cb);
       const pa = Number.isFinite(a.pos ?? Number.NaN) ? (a.pos as number) : Number.POSITIVE_INFINITY;
       const pb = Number.isFinite(b.pos ?? Number.NaN) ? (b.pos as number) : Number.POSITIVE_INFINITY;
       if (pa !== pb) return pa - pb;
@@ -117,13 +134,14 @@ export const makeAbhMatrixFromFlapjack = (args: {
   }));
 
   const sampleNames = alleleRows.map((r) => r.sample);
-  const parentA = args.parentA && sampleNames.includes(args.parentA) ? args.parentA : sampleNames[0];
-  const parentB = args.parentB && sampleNames.includes(args.parentB) ? args.parentB : sampleNames[1];
+  const parentA = args.parentA || sampleNames[0];
+  const parentB = args.parentB || sampleNames[1];
+  if (parentA && parentA === parentB) throw new Error("親Aと親Bには異なるサンプルを指定してください。");
   if (!parentA || !parentB) throw new Error("GENOTYPE に親（2サンプル）を含めるか、親A/親Bを指定してください。");
 
   const rowA = alleleRows.find((r) => r.sample === parentA);
   const rowB = alleleRows.find((r) => r.sample === parentB);
-  if (!rowA || !rowB) throw new Error("親A/親B が GENOTYPE に見つかりません。");
+  if (!rowA || !rowB) throw new Error("親A/親B が GENOTYPE に見つかりません。再度「解析」して親を確認してください。");
 
   const parentASets = rowA.alleles.map(parseAlleleSet);
   const parentBSets = rowB.alleles.map(parseAlleleSet);
@@ -133,6 +151,6 @@ export const makeAbhMatrixFromFlapjack = (args: {
     return { sample: r.sample, codes };
   });
 
-  return { markers, rows, sampleNames };
+  return { markers, rows, sampleNames, parentA, parentB };
 };
 
