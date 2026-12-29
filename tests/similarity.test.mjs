@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hammingDistance, resolveRegionByChrPos, resolveRegionByIndex, sortRowsBySimilarity } from "../src/matrixOps.ts";
+import { hammingDistance, matrixToTsv, resolveRegionByChrPos, resolveRegionByIndex, sortRowsBySampleId, sortRowsBySimilarity } from "../src/matrixOps.ts";
+
+test("sorted exports keep sample names and distinguish metadata aliases from samples", () => {
+  for (const sample of ["Group", "chr", "#Chrom", "chromosome", "CM", "bp", "POS", "position"]) {
+    const rows = sortRowsBySampleId([{ id: "first", sample: "Z01", codes: ["B"] }, { id: "second", sample, codes: ["A"] }]);
+    assert.equal(rows[0].id, "second");
+    assert.equal(matrixToTsv([{ name: "m1" }], rows, { includeMeta: true }), "sample\tm1\npos\t\n" + sample + "\tA\nZ01\tB\n");
+    assert.equal(matrixToTsv([{ name: "m1", chr: "2", pos: 12 }], rows, { includeMeta: true }),
+      "sample\tm1\nchr\t2\npos\t12\n" + sample + "\tA\nZ01\tB\n");
+  }
+});
 
 test("empty or discontiguous selections never include unrelated markers", () => {
   const markers = [{ chr: "1", pos: 10 }, { chr: "2" }, { chr: "1", pos: 30 }];

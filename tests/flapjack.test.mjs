@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { makeAbhMatrixFromFlapjack, parseFlapjackGenotype, parseFlapjackMap } from "../src/flapjack.ts";
+import { applyImputeAndSmooth, sliceMatrix } from "../src/matrixOps.ts";
 
 const MAP = "# fjFile = MAP\nM1\t1\t1\nM2\t1\t2\nM3\t1\t3\nM4\t1\t4\n";
 const genotype = (...rows) => ["# fjFile = GENOTYPE", "\tM1\tM2\tM3\tM4", "PA\tA\tA\tA\tA", "PB\tT\tT\tT\tT", ...rows].join("\n");
@@ -72,4 +73,15 @@ test("chromosomes with a shared numeric prefix stay in separate blocks", () => {
   const { markers, rows } = makeAbhMatrixFromFlapjack({ mapText, genotypeText: genotype("S\tA\tT\tA/T\t-") });
   assert.deepEqual(markers.map(m => m.name), ["M1", "M3", "M2"]);
   assert.deepEqual(rows[2].codes, ["A", "H", "B"]);
+});
+
+test("imputation excludes shared, missing and heterozygous parental markers even after cropping", () => {
+  for (const allele of ["A", "-", "A/T", "T"]) {
+    const input = genotype("S\tA\tA\t-\tA").replace("PB\tT\tT\tT\tT", "PB\tT\tT\t" + allele + "\tT");
+    const raw = makeAbhMatrixFromFlapjack({ mapText: MAP, genotypeText: input });
+    const { markers, rows } = sliceMatrix(raw.markers, raw.rows, { start: 1, end: 4 });
+    const filled = applyImputeAndSmooth(markers, rows, { impute: true });
+    assert.deepEqual(filled.map(r => r.codes.join("")), allele === "T" ? ["AAA", "BBB", "AAA"] : ["A-A", "B-B", "A-A"]);
+    assert.equal(raw.rows[2].codes.join(""), "AA-A");
+  }
 });

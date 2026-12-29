@@ -1,6 +1,6 @@
 {
   "name": "matrix-block-canvas",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Client-side matrix block figure maker for TSV and categorical data.",
   "type": "module",
   "engines": {

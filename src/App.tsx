@@ -7,6 +7,7 @@ import { FIGURE_FONT, createCanvasTextMeasurer } from "./textMetrics";
 import { inspectFigureQuality, type FigureQuality } from "./figureQuality";
 import { makeThesisFigure } from "./thesisFigure";
 import {
+  detectTsvMetaRows,
   makeConfigFromMatrix,
   markerInfoFromName,
   palettePresets,
@@ -201,16 +202,6 @@ const DEFAULT_FA_ZOOM_MAP_TSV =
   "column\tgroup\tpos\n" +
   DEFAULT_FA_ZOOM_META.map((m) => `${m.name}\t${m.chr ?? ""}\t${Number.isFinite(m.pos ?? Number.NaN) ? m.pos : ""}`).join("\n") +
   "\n";
-
-const guessParents = (names: string[]): { a?: string; b?: string } => {
-  const lowered = names.map((n) => ({ n, l: n.toLowerCase() }));
-  const pick = (needles: string[]): string | undefined =>
-    lowered.find((v) => needles.some((k) => v.l === k || v.l.includes(k)))?.n;
-  const a = pick(["p1", "parent1", "par1", "a", "aa"]) || names[0];
-  const b = pick(["p2", "parent2", "par2", "b", "bb"]) || names[1];
-  if (a && b && a !== b) return { a, b };
-  return { a: names[0], b: names[1] };
-};
 
 const isEditableTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false;
@@ -880,7 +871,13 @@ export const App: React.FC = () => {
     writeLocal(key, want);
   }, []);
 
-  const [tsvText, setTsvText] = useState<string>("");
+  const [tsvText, updateTsvText] = useState<string>("");
+  const [tsvMetaCount, setTsvMetaCount] = useState<number | undefined>();
+  const tsvMetaRows = useMemo(() => detectTsvMetaRows(tsvText), [tsvText]);
+  const setTsvText = (text: string) => {
+    updateTsvText(text);
+    setTsvMetaCount(undefined);
+  };
   const [tsvPaletteId, setTsvPaletteId] = useState<string>(() => readLocal("ggt_viewer_tsv_palette") || "cyan_yellow_white");
   const [tsvTheme, setTsvTheme] = useState<"dark" | "light">(() => (readLocal("ggt_viewer_tsv_theme") === "light" ? "light" : "dark"));
   const [tsvSortMarkers, setTsvSortMarkers] = useState<boolean>(() => readLocal("ggt_viewer_tsv_sort") !== "0");
@@ -888,12 +885,19 @@ export const App: React.FC = () => {
   const [tsvScaleByPos, setTsvScaleByPos] = useState<boolean>(() => readLocal("ggt_viewer_tsv_scale_pos") !== "0");
 
   const [fjMapText, setFjMapText] = useState<string>("");
-  const [fjGenoText, setFjGenoText] = useState<string>("");
+  const [fjGenoText, updateFjGenoText] = useState<string>("");
   const [fjSampleNames, setFjSampleNames] = useState<string[]>([]);
   const [fjParentA, setFjParentA] = useState<string>("");
   const [fjParentB, setFjParentB] = useState<string>("");
   const [fjStats, setFjStats] = useState<{ mapMarkers: number; genoMarkers: number; matchedMarkers: number; samples: number } | null>(null);
   const [fjError, setFjError] = useState<string>("");
+  const setFjGenoText = (text: string) => {
+    updateFjGenoText(text);
+    setFjStats(null);
+    setFjSampleNames([]);
+    setFjParentA("");
+    setFjParentB("");
+  };
   const [fjPaletteId, setFjPaletteId] = useState<string>(() => readLocal("ggt_viewer_fj_palette") || "cyan_yellow_white");
   const [fjTheme, setFjTheme] = useState<"dark" | "light">(() => (readLocal("ggt_viewer_fj_theme") === "light" ? "light" : "dark"));
   const [fjCompressRuns, setFjCompressRuns] = useState<boolean>(() => readLocal("ggt_viewer_fj_compress") !== "0");
@@ -2446,14 +2450,12 @@ export const App: React.FC = () => {
   const exportBuilderTsv = (): string => {
     const snap = builderStateRef.current;
     const meta = Array.isArray(snap.markerMeta) ? snap.markerMeta.slice(0, snap.markers) : [];
-    const markers = Array.from({ length: snap.markers }, (_, i) => String(meta[i]?.name ?? "").trim() || `m${i + 1}`);
-    const header = ["sample", ...markers].join("\t");
-    const hasChr = meta.some((m) => String(m?.chr ?? "").trim().length > 0);
-    const hasPos = meta.some((m) => Number.isFinite(m?.pos ?? Number.NaN));
-    const chrRow = hasChr ? ["chr", ...markers.map((_, i) => String(meta[i]?.chr ?? "").trim())].join("\t") : "";
-    const posRow = hasPos ? ["pos", ...markers.map((_, i) => (Number.isFinite(meta[i]?.pos ?? Number.NaN) ? String(meta[i]?.pos) : ""))].join("\t") : "";
-    const rows = snap.rows.map((r) => [r.sample || r.id, ...r.codes.slice(0, snap.markers)].join("\t"));
-    return [header, ...(chrRow ? [chrRow] : []), ...(posRow ? [posRow] : []), ...rows].join("\n") + "\n";
+    const markers = Array.from({ length: snap.markers }, (_, i) => ({
+      ...meta[i],
+      name: String(meta[i]?.name ?? "").trim() || `m${i + 1}`,
+    }));
+    const rows = snap.rows.map((r) => ({ sample: r.sample || r.id, codes: r.codes.slice(0, snap.markers) }));
+    return matrixToTsv(markers, rows, { includeMeta: true });
   };
 
   const exportMarkerMapTsv = (meta: MarkerInfo[]): string => {
@@ -4153,7 +4155,7 @@ export const App: React.FC = () => {
       const pos = Number.isFinite(posNum) ? posNum : undefined;
       return { name, chr, pos, ...(typeof m?.label === "string" ? { label: m.label } : {}), ...(m?.bold ? { bold: true } : {}) };
     });
-    const rows = snap.rows.map((r) => ({ sample: r.id, codes: r.codes.slice() }));
+    const rows = snap.rows.map((r) => ({ id: r.id, sample: r.sample || r.id, codes: r.codes.slice(0, snap.markers) }));
     const rowMeta: Record<string, MatrixRowMeta> = {};
     for (const r of snap.rows) {
       const label = r.rightLabel.trim() || r.sample.trim() || r.id;
@@ -5285,9 +5287,9 @@ export const App: React.FC = () => {
     [],
   );
 
-  const generateFromTsv = (text: string, nameHint?: string): void => {
+  const generateFromTsv = (text: string, nameHint?: string, metaCount?: number): void => {
     try {
-      const parsed = parseTsvToMatrix(text);
+      const parsed = parseTsvToMatrix(text, metaCount);
       const next = makeConfigFromMatrix(parsed.markers, parsed.rows, {
         baseName: nameHint || baseName,
         paletteId: tsvPaletteId,
@@ -5323,10 +5325,6 @@ export const App: React.FC = () => {
       const geno = parseFlapjackGenotype(fjGenoText);
       const names = geno.rows.map((r) => r.sample);
       setFjSampleNames(names);
-      const { a, b } = guessParents(names);
-      if (!fjParentA || !names.includes(fjParentA)) setFjParentA(a || "");
-      if (!fjParentB || !names.includes(fjParentB)) setFjParentB(b || "");
-
       const genoSet = new Set(geno.markerNames);
       const matchedMarkers = mapMarkers.filter((m) => genoSet.has(m.name)).length;
       setFjStats({ mapMarkers: mapMarkers.length, genoMarkers: geno.markerNames.length, matchedMarkers, samples: names.length });
@@ -5347,8 +5345,6 @@ export const App: React.FC = () => {
         parentB: args?.parentB ?? (fjParentB || undefined),
       });
       setFjSampleNames(parsed.sampleNames);
-      setFjParentA(parsed.parentA);
-      setFjParentB(parsed.parentB);
 
       const next = makeConfigFromMatrix(parsed.markers, parsed.rows, {
         baseName: args?.nameHint || baseName,
@@ -5527,7 +5523,7 @@ export const App: React.FC = () => {
     if (!matrixData) return null;
 
     const baseMarkers = matrixData.markers.map((m) => ({ ...m }));
-    const baseRows = matrixData.rows.map((r) => ({ sample: r.sample, codes: r.codes.slice() }));
+    const baseRows = matrixData.rows.map((r) => ({ ...r, codes: r.codes.slice() }));
     const sorted = sortMatrixByChrPos(baseMarkers, baseRows, matrixData.render.sortMarkers);
     let markers = sorted.markers;
     let rows = sorted.rows;
@@ -8277,7 +8273,7 @@ export const App: React.FC = () => {
                       <button type="button" className="seq-button secondary" onClick={() => setTsvText(EXAMPLE_TSV)}>
                         例を入れる
                       </button>
-                      <button type="button" className="seq-button" onClick={() => generateFromTsv(tsvText)}>
+                      <button type="button" className="seq-button" onClick={() => generateFromTsv(tsvText, undefined, tsvMetaCount)}>
                         TSV から生成
                       </button>
                     </div>
@@ -8320,7 +8316,22 @@ export const App: React.FC = () => {
                   <div className="ggt-help">
                     1行目=マーカー、1列目=サンプル名。任意で2行目=chr、3行目=pos。セルは A/B/H/-（または AA/BB/AB）。
                   </div>
-                  <textarea className="seq-textarea" value={tsvText} onChange={(e) => setTsvText(e.target.value)} rows={12} />
+                  {tsvMetaRows.length > 0 && (
+                    <label className="seq-label">
+                      <span>染色体・位置として読む行</span>
+                      <select className="ggt-select" value={tsvMetaCount ?? tsvMetaRows.length} onChange={(e) => setTsvMetaCount(Number(e.target.value))}>
+                        <option value="0">なし（見出しの次からすべて試料）</option>
+                        {tsvMetaRows.map((_, i) => (
+                          <option key={i} value={i + 1}>{tsvMetaRows.slice(0, i + 1).join("、")}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <textarea className="seq-textarea" value={tsvText} onChange={(e) => {
+                    const text = e.target.value;
+                    if (tsvMetaCount !== undefined && detectTsvMetaRows(text).join("\t") !== tsvMetaRows.join("\t")) setTsvMetaCount(undefined);
+                    updateTsvText(text);
+                  }} rows={12} />
                 </div>
               ) : null}
 
@@ -8399,7 +8410,8 @@ export const App: React.FC = () => {
                     <label className="seq-label">
                       <span>Reference A</span>
                       <select className="ggt-select" value={fjParentA} onChange={(e) => setFjParentA(e.target.value)}>
-                        <option value="">(auto)</option>
+                        <option value="">自動（{fjStats ? fjSampleNames[0] : "先頭"}）</option>
+                        {fjParentA && !fjSampleNames.includes(fjParentA) && <option value={fjParentA}>{fjParentA}（入力にありません）</option>}
                         {fjSampleNames.map((n) => (
                           <option key={n} value={n}>
                             {n}
@@ -8410,7 +8422,8 @@ export const App: React.FC = () => {
                     <label className="seq-label">
                       <span>Reference B</span>
                       <select className="ggt-select" value={fjParentB} onChange={(e) => setFjParentB(e.target.value)}>
-                        <option value="">(auto)</option>
+                        <option value="">自動（{fjStats && fjSampleNames[1] ? fjSampleNames[1] : "2行目"}）</option>
+                        {fjParentB && !fjSampleNames.includes(fjParentB) && <option value={fjParentB}>{fjParentB}（入力にありません）</option>}
                         {fjSampleNames.map((n) => (
                           <option key={n} value={n}>
                             {n}
@@ -8457,7 +8470,10 @@ export const App: React.FC = () => {
                   </label>
                   <label className="seq-label">
                     <span>GENOTYPE（sample + marker 列）</span>
-                    <textarea className="seq-textarea" value={fjGenoText} onChange={(e) => setFjGenoText(e.target.value)} rows={10} />
+                    <textarea className="seq-textarea" value={fjGenoText} onChange={(e) => {
+                      updateFjGenoText(e.target.value);
+                      setFjStats(null);
+                    }} rows={10} />
                   </label>
                 </div>
               ) : null}
@@ -8597,7 +8613,7 @@ export const App: React.FC = () => {
                         <div className="ggt-row ggt-row-1">
                           <label className="ggt-muted">
                             <input type="checkbox" checked={opsImpute} onChange={(e) => setOpsImpute(e.target.checked)} style={{ marginRight: 8 }} />
-                            欠測補完（A--A→A / B--B→B）
+                            欠測補完（A-A→AAA / B-B→BBB）
                           </label>
                           <label className="ggt-muted" style={{ opacity: opsImpute ? 1 : 0.55 }}>
                             <input
@@ -8607,10 +8623,11 @@ export const App: React.FC = () => {
                               disabled={!opsImpute}
                               style={{ marginRight: 8 }}
                             />
-                            H--H も補完
+                            H-H も補完
                           </label>
                         </div>
                         <div className="ggt-help">
+                          {matrixData.source === "flapjack" && "両親を区別できないマーカーは補完しません。"}
                           平滑化/補完を行った図は、必ず図注にルールを書いて「元データ版」も残すのが安全です。
                         </div>
                       </div>

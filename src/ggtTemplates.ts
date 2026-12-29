@@ -629,7 +629,7 @@ export type ParseTsvOpts = {
   showXAxis?: boolean;
 };
 
-export type MarkerInfo = { name: string; chr?: string; pos?: number; label?: string; bold?: boolean };
+export type MarkerInfo = { name: string; chr?: string; pos?: number; label?: string; bold?: boolean; uninformative?: boolean };
 type ParsedWideTsv = { markers: MarkerInfo[]; rows: { sample: string; codes: string[] }[] };
 
 const normalizeCode = (raw: string): string => {
@@ -676,11 +676,23 @@ const chrSortKey = (chr: string): { kind: "num" | "str"; n: number; s: string } 
   return { kind: "str", n: Number.POSITIVE_INFINITY, s: cleaned };
 };
 
-const parseWideTsv = (text: string): ParsedWideTsv => {
-  const lines = text
-    .split(/\r?\n/g)
-    .map((v) => v.replace(/\r/g, ""))
-    .filter((v) => v.trim().length > 0);
+const wideTsvLines = (text: string): string[] =>
+  text.split(/\r?\n/g).map((v) => v.replace(/\r/g, "")).filter((v) => v.trim().length > 0);
+
+const chromosomeLabels = ["chr", "chrom", "chromosome", "group"];
+const metadataLabels = (lines: string[]): string[] => {
+  const labels: string[] = [];
+  const first = splitTsvLine(lines[1] || "")[0];
+  if (isMetaRow(first, chromosomeLabels)) labels.push(first);
+  const next = splitTsvLine(lines[1 + labels.length] || "")[0];
+  if (isMetaRow(next, ["pos", "position", "cm", "bp"])) labels.push(next);
+  return labels;
+};
+
+export const detectTsvMetaRows = (text: string): string[] => metadataLabels(wideTsvLines(text));
+
+const parseWideTsv = (text: string, metaCount = 2): ParsedWideTsv => {
+  const lines = wideTsvLines(text);
   if (lines.length < 2) throw new Error("TSV はヘッダ+1行以上が必要です。");
 
   const header = splitTsvLine(lines[0]);
@@ -693,24 +705,16 @@ const parseWideTsv = (text: string): ParsedWideTsv => {
   // Optional meta rows:
   // chr  <chr1> <chr1> <chr2> ...
   // pos  <10>   <20>   <5>   ...
-  if (idx < lines.length) {
-    const cells = splitTsvLine(lines[idx]);
-    const tag = cells[0] || "";
-    if (isMetaRow(tag, ["chr", "chrom", "chromosome", "group"])) {
+  for (const tag of metadataLabels(lines).slice(0, metaCount)) {
+    const cells = splitTsvLine(lines[idx++]);
+    if (isMetaRow(tag, chromosomeLabels)) {
       for (let i = 0; i < markers.length; i += 1) markers[i].chr = (cells[i + 1] || markers[i].chr || "").trim() || markers[i].chr;
-      idx += 1;
-    }
-  }
-  if (idx < lines.length) {
-    const cells = splitTsvLine(lines[idx]);
-    const tag = cells[0] || "";
-    if (isMetaRow(tag, ["pos", "position", "cm", "bp"])) {
+    } else {
       for (let i = 0; i < markers.length; i += 1) {
         if (!cells[i + 1]) continue;
         const v = Number(cells[i + 1]);
         if (Number.isFinite(v)) markers[i].pos = v;
       }
-      idx += 1;
     }
   }
 
@@ -759,9 +763,9 @@ const applyOrder = <T,>(arr: T[], order: number[]): T[] => order.map((i) => arr[
 
 const sortMarkersAndRows = (
   markersIn: MarkerInfo[],
-  rowsIn: { sample: string; codes: string[] }[],
+  rowsIn: MatrixRow[],
   enabled: boolean,
-): { markers: MarkerInfo[]; rows: { sample: string; codes: string[] }[] } => {
+): { markers: MarkerInfo[]; rows: MatrixRow[] } => {
   const markers = markersIn.map((m) => ({ ...m }));
   const rows = rowsIn.map((r) => ({ ...r, codes: [...r.codes] }));
 
@@ -994,10 +998,10 @@ const codesToSegments = (
   return segs;
 };
 
-export type MatrixRow = { sample: string; codes: string[] };
+export type MatrixRow = { sample: string; codes: string[]; id?: string };
 
-export const parseTsvToMatrix = (tsv: string): { markers: MarkerInfo[]; rows: MatrixRow[] } => {
-  const parsed = parseWideTsv(tsv);
+export const parseTsvToMatrix = (tsv: string, metaCount?: number): { markers: MarkerInfo[]; rows: MatrixRow[] } => {
+  const parsed = parseWideTsv(tsv, metaCount);
   return { markers: parsed.markers, rows: parsed.rows };
 };
 
@@ -1012,7 +1016,7 @@ export const makeConfigFromMatrix = (markersRaw: MarkerInfo[], rowsRaw: MatrixRo
   const rowsInput = Array.isArray(rowsRaw) ? rowsRaw : [];
 
   const markers0: MarkerInfo[] = markersInput.map((m) => ({ ...m }));
-  const rows0: MatrixRow[] = rowsInput.map((r) => ({ sample: r.sample, codes: [...r.codes] }));
+  const rows0: MatrixRow[] = rowsInput.map((r) => ({ ...r, codes: [...r.codes] }));
 
   const n = markers0.length;
   const rows = rows0.map((r) => {
@@ -1043,7 +1047,7 @@ export const makeConfigFromMatrix = (markersRaw: MarkerInfo[], rowsRaw: MatrixRo
   const plotX = Math.max(120, Math.ceil(Math.max(0, ...rowsSorted.map((row) => measure(row.sample, 16, 800))) + 32));
 
   const tracks: GraphTrack[] = rowsSorted.map((r) => ({
-    id: r.sample,
+    id: r.id || r.sample,
     height: rowHeight,
     segments: codesToSegments(r.codes, palette, xBoundaries, compressRuns),
     leftText: { text: r.sample, fill: textFill, fontSize: 16 },

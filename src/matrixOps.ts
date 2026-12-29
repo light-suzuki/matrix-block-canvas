@@ -84,7 +84,7 @@ export const sliceMatrix = (markers: MarkerInfo[], rows: MatrixRow[], region: Re
 };
 
 type SmoothOpts = { includeH?: boolean };
-type ImputeOpts = { includeH?: boolean };
+type ImputeOpts = { includeH?: boolean; markers?: MarkerInfo[] };
 
 const isA = (c: string): boolean => c === "A";
 const isB = (c: string): boolean => c === "B";
@@ -135,7 +135,7 @@ export const imputeMissing3 = (codes: string[], spans: ChrSpan[], opts?: ImputeO
       const left = src[i - 1] || "-";
       const mid = src[i] || "-";
       const right = src[i + 1] || "-";
-      if (!isMissing(mid)) continue;
+      if (!isMissing(mid) || opts?.markers?.[i]?.uninformative) continue;
       if (isMissing(left) || isMissing(right)) continue;
       if (left !== right) continue;
       if (isA(left) || isB(left) || (includeH && isH(left))) dst[i] = left;
@@ -156,7 +156,7 @@ export const applyImputeAndSmooth = (
 
   return rows.map((r) => {
     let codes = r.codes.slice();
-    if (doImpute) codes = imputeMissing3(codes, spans, { includeH: Boolean(opts.imputeH) });
+    if (doImpute) codes = imputeMissing3(codes, spans, { includeH: Boolean(opts.imputeH), markers });
     if (doSmooth) codes = smoothRowCodes3(codes, spans, { includeH: Boolean(opts.smoothH) });
     return { ...r, codes };
   });
@@ -194,11 +194,15 @@ export const matrixToTsv = (markers: MarkerInfo[], rows: MatrixRow[], opts?: { i
   const header = ["sample", ...markers.map((m) => m.name || "")].join("\t");
   const lines: string[] = [header];
 
+  const hasPos = opts?.includeMeta && markers.some((m) => Number.isFinite(m.pos ?? Number.NaN));
   if (opts?.includeMeta) {
     const hasChr = markers.some((m) => (m.chr || "").trim().length > 0);
-    const hasPos = markers.some((m) => Number.isFinite(m.pos ?? Number.NaN));
     if (hasChr) lines.push(["chr", ...markers.map((m) => (m.chr || "").trim())].join("\t"));
     if (hasPos) lines.push(["pos", ...markers.map((m) => (Number.isFinite(m.pos ?? Number.NaN) ? String(m.pos) : ""))].join("\t"));
+  }
+  // 位置の行で見出しを終えると、旧版でも直後の「Group」「BP」などを試料名として読める。
+  if (!hasPos && /^#*(chr|chrom|chromosome|group|pos|position|cm|bp)$/i.test(rows[0]?.sample.trim() || "")) {
+    lines.push(["pos", ...markers.map(() => "")].join("\t"));
   }
 
   for (const r of rows) lines.push([r.sample, ...r.codes].join("\t"));

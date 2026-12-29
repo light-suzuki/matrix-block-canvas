@@ -111,7 +111,7 @@ export const makeAbhMatrixFromFlapjack = (args: {
   if (!common.length) throw new Error("MAP と GENOTYPE のマーカーが一致しません（同じ marker 名が必要です）。");
 
   const markers = common
-    .map((m) => ({ ...m }))
+    .map((m): MarkerInfo => ({ ...m }))
     .sort((a, b) => {
       const ca = a.chr || "ZZ";
       const cb = b.chr || "ZZ";
@@ -141,13 +141,17 @@ export const makeAbhMatrixFromFlapjack = (args: {
 
   const rowA = alleleRows.find((r) => r.sample === parentA);
   const rowB = alleleRows.find((r) => r.sample === parentB);
-  if (!rowA || !rowB) throw new Error("親A/親B が GENOTYPE に見つかりません。再度「解析」して親を確認してください。");
+  if (!rowA || !rowB) throw new Error("指定した親が GENOTYPE に見つかりません。「解析」を押し、親を選び直してください。");
 
   const parentASets = rowA.alleles.map(parseAlleleSet);
   const parentBSets = rowB.alleles.map(parseAlleleSet);
 
   const rows: MatrixRow[] = alleleRows.map((r) => {
     const codes = r.alleles.map((v, i) => classifyAbh(parseAlleleSet(v), parentASets[i], parentBSets[i]));
+    // 親A自身をAと判定できない列では、両隣からも親型を補わない。
+    if (r === rowA) codes.forEach((code, i) => {
+      if (code !== "A") markers[i].uninformative = true;
+    });
     return { sample: r.sample, codes };
   });
 
